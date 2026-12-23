@@ -20,7 +20,7 @@ pub struct Settings {
 }
 
 pub struct Account {
-    pub email: String,
+    pub username: String,
     pub password: SecretString,
 }
 
@@ -99,7 +99,7 @@ impl Rmfakecloud {
             .client
             .post(self.url(LOGIN_PATH)?)
             .json(&serde_json::json!({
-                "email": self.account.email,
+                "email": self.account.username,
                 "password": self.account.password.expose_secret(),
             }))
             .send()

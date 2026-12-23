@@ -42,7 +42,7 @@ allowed_identities = ["aydin"]
 ```
 
 It takes the rmfakecloud account from the systemd credentials
-`rmfakecloud-email` and `rmfakecloud-password`. It only answers the proxy at
+`rmfakecloud-username` and `rmfakecloud-password`. It only answers the proxy at
 `trusted_proxy_address`, which must authenticate callers and name them in
 `identity_header`.
 

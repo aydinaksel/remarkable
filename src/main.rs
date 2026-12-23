@@ -20,7 +20,7 @@ use crate::server::RemarkableServer;
 const LOG_FILTER: &str = "info,hyper=warn,h2=warn";
 const SETTINGS_FILE_VARIABLE: &str = "REMARKABLE_MCP_SETTINGS_FILE";
 const CREDENTIALS_DIRECTORY_VARIABLE: &str = "CREDENTIALS_DIRECTORY";
-const EMAIL_CREDENTIAL: &str = "rmfakecloud-email";
+const USERNAME_CREDENTIAL: &str = "rmfakecloud-username";
 const PASSWORD_CREDENTIAL: &str = "rmfakecloud-password";
 
 #[derive(serde::Deserialize)]
@@ -83,7 +83,7 @@ async fn run() -> Result<(), StartupError> {
             CREDENTIALS_DIRECTORY_VARIABLE,
         ))?;
     let account = Account {
-        email: credential(&credentials, EMAIL_CREDENTIAL)?,
+        username: credential(&credentials, USERNAME_CREDENTIAL)?,
         password: SecretString::from(credential(&credentials, PASSWORD_CREDENTIAL)?),
     };
     let rmfakecloud = Rmfakecloud::new(settings.rmfakecloud, account)?;
