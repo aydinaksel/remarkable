@@ -1,0 +1,52 @@
+# remarkable
+
+An MCP server for a reMarkable tablet's library, as synced to
+[rmfakecloud](https://github.com/ddvk/rmfakecloud). It runs beside rmfakecloud
+and talks to its web API over loopback, so it never touches rmfakecloud's
+storage.
+
+| Tool | What It Does |
+| --- | --- |
+| `list_documents` | Lists documents with their folder, kind, last change and size, filtered by text or folder. |
+| `read_document` | Returns typed text as Markdown and highlighted passages, page by page. |
+| `render_page` | Draws a page's handwriting and highlights as a PNG. |
+| `upload_document` | Puts a PDF or EPUB on the tablet. |
+| `upload_markdown` | Turns Markdown into an EPUB and puts it on the tablet. |
+
+Pages are read from the `.rm` version 6 format that firmware 3.0 and later
+writes. The parser follows [rmscene](https://github.com/ricklupton/rmscene),
+whose test files, under its MIT licence, are in `tests/fixtures/rmscene`.
+
+## Limits
+
+- `render_page` draws ink only: typed text, and the PDF or EPUB page beneath
+  the ink, are not drawn.
+- Strokes anchored to typed text are drawn where they were written, not moved
+  with the text.
+- Pages written before firmware 3.0 are refused by name.
+
+## Running
+
+The server reads `REMARKABLE_MCP_SETTINGS_FILE`:
+
+```toml
+[rmfakecloud]
+base_url = "http://127.0.0.1:3002"
+
+[http]
+listen_address = "127.0.0.1:3003"
+host = "mcp.remarkable.aksel.biz"
+trusted_proxy_address = "127.0.0.1"
+identity_header = "X-Caller-Identity"
+allowed_identities = ["aydin"]
+```
+
+It takes the rmfakecloud account from the systemd credentials
+`rmfakecloud-email` and `rmfakecloud-password`. It only answers the proxy at
+`trusted_proxy_address`, which must authenticate callers and name them in
+`identity_header`.
+
+```sh
+nix develop -c cargo test
+nix build
+```
