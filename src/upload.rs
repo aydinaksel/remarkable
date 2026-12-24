@@ -103,11 +103,8 @@ impl TryFrom<String> for UploadFileName {
 }
 
 impl UploadFileName {
-    pub fn for_epub(title: DocumentTitle) -> Self {
-        Self {
-            title,
-            kind: UploadKind::Epub,
-        }
+    pub fn new(title: DocumentTitle, kind: UploadKind) -> Self {
+        Self { title, kind }
     }
 }
 

@@ -21,7 +21,7 @@ const COMPACT_POINT_BYTES: usize = 14;
 const WIDE_POINT_BYTES: usize = 24;
 const STORED_WIDTH_PER_PIXEL: f32 = 4.0;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Page {
     pub strokes: Vec<Stroke>,
     pub highlights: Vec<Highlight>,

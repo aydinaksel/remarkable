@@ -7,12 +7,33 @@ use crate::library::DocumentKind;
 
 const CONTENT_SUFFIX: &str = ".content";
 const LINES_SUFFIX: &str = ".rm";
+const PDF_SUFFIX: &str = ".pdf";
 const INSERTED_PAGE: i64 = -1;
 
 #[derive(Debug)]
 pub struct DocumentArchive {
     pub kind: DocumentKind,
     pub pages: Vec<ArchivePage>,
+    pub pdf: Option<Vec<u8>>,
+}
+
+enum EntryRole {
+    Content,
+    Pdf,
+    Lines(String),
+}
+
+impl EntryRole {
+    fn of(name: &str) -> Option<Self> {
+        match name.rsplit_once('/') {
+            Some((_, file)) => file
+                .strip_suffix(LINES_SUFFIX)
+                .map(|page_id| Self::Lines(page_id.to_owned())),
+            None if name.ends_with(CONTENT_SUFFIX) => Some(Self::Content),
+            None if name.ends_with(PDF_SUFFIX) => Some(Self::Pdf),
+            None => None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -72,18 +93,14 @@ impl DocumentArchive {
     pub fn parse(bytes: Vec<u8>) -> Result<Self, ArchiveProblem> {
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
         let mut content: Option<Vec<u8>> = None;
+        let mut pdf: Option<Vec<u8>> = None;
         let mut lines_by_page: HashMap<String, Vec<u8>> = HashMap::new();
         for index in 0..zip.len() {
             let mut entry = zip.by_index(index)?;
             let name = entry.name().to_owned();
-            let is_content = !name.contains('/') && name.ends_with(CONTENT_SUFFIX);
-            let page_id = name
-                .rsplit_once('/')
-                .and_then(|(_, file)| file.strip_suffix(LINES_SUFFIX))
-                .map(str::to_owned);
-            if !is_content && page_id.is_none() {
+            let Some(role) = EntryRole::of(&name) else {
                 continue;
-            }
+            };
             let mut data = Vec::new();
             entry
                 .read_to_end(&mut data)
@@ -91,11 +108,12 @@ impl DocumentArchive {
                     name: name.clone(),
                     error,
                 })?;
-            match page_id {
-                Some(page_id) => {
+            match role {
+                EntryRole::Content => content = Some(data),
+                EntryRole::Pdf => pdf = Some(data),
+                EntryRole::Lines(page_id) => {
                     lines_by_page.insert(page_id, data);
                 }
-                None => content = Some(data),
             }
         }
         let content: ContentFile =
@@ -114,6 +132,7 @@ impl DocumentArchive {
         Ok(Self {
             kind: content.file_type,
             pages,
+            pdf,
         })
     }
 }

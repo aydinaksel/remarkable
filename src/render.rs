@@ -1,13 +1,15 @@
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Rect, Stroke as Pen, Transform,
+    Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint,
+    Rect, Stroke as Pen, Transform,
 };
 
 use crate::lines::{Colour, Highlight, Page, Point, Rgba, Stroke, Tool};
 
 const PAGE_WIDTH: f32 = 1404.0;
 const PAGE_HEIGHT: f32 = 1872.0;
-const PAGE_LEFT: f32 = -PAGE_WIDTH / 2.0;
 const OUTPUT_SCALE: f32 = 2.0 / 3.0;
+const SCREEN_DOTS_PER_INCH: f32 = 226.0;
+pub const BACKGROUND_DOTS_PER_INCH: f32 = SCREEN_DOTS_PER_INCH * OUTPUT_SCALE;
 const MAXIMUM_OUTPUT_HEIGHT_PIXELS: f32 = 2400.0;
 const MINIMUM_STROKE_WIDTH_PIXELS: f32 = 1.0;
 const HIGHLIGHTER_OPACITY: u8 = 96;
@@ -32,12 +34,12 @@ struct Bounds {
 }
 
 impl Bounds {
-    fn page() -> Self {
+    fn centred(width: f32, height: f32) -> Self {
         Self {
-            left: PAGE_LEFT,
+            left: -width / 2.0,
             top: 0.0,
-            right: PAGE_LEFT + PAGE_WIDTH,
-            bottom: PAGE_HEIGHT,
+            right: width / 2.0,
+            bottom: height,
         }
     }
 
@@ -59,8 +61,15 @@ impl Bounds {
     }
 }
 
-pub fn render_png(page: &Page) -> Result<Vec<u8>, RenderProblem> {
-    let mut bounds = Bounds::page();
+pub fn render_png(page: &Page, background: Option<&Pixmap>) -> Result<Vec<u8>, RenderProblem> {
+    let background_size = background.map(|image| {
+        (
+            pixels_as_length(image.width()) / OUTPUT_SCALE,
+            pixels_as_length(image.height()) / OUTPUT_SCALE,
+        )
+    });
+    let (page_width, page_height) = background_size.unwrap_or((PAGE_WIDTH, PAGE_HEIGHT));
+    let mut bounds = Bounds::centred(page_width, page_height);
     for stroke in &page.strokes {
         for point in &stroke.points {
             bounds.include(point.x, point.y, point.width_pixels);
@@ -95,6 +104,21 @@ pub fn render_png(page: &Page) -> Result<Vec<u8>, RenderProblem> {
         -bounds.left * scale,
         -bounds.top * scale,
     );
+    if let Some(image) = background {
+        let placement = Transform::from_row(
+            scale / OUTPUT_SCALE,
+            0.0,
+            0.0,
+            scale / OUTPUT_SCALE,
+            (-page_width / 2.0 - bounds.left) * scale,
+            -bounds.top * scale,
+        );
+        let paint = PixmapPaint {
+            quality: FilterQuality::Bilinear,
+            ..PixmapPaint::default()
+        };
+        pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, placement, None);
+    }
 
     for highlight in &page.highlights {
         draw_highlight(&mut pixmap, highlight, transform)?;
@@ -105,6 +129,10 @@ pub fn render_png(page: &Page) -> Result<Vec<u8>, RenderProblem> {
     pixmap
         .encode_png()
         .map_err(|error| RenderProblem::Encoding(error.to_string()))
+}
+
+fn pixels_as_length(pixels: u32) -> f32 {
+    u16::try_from(pixels).map_or(MAXIMUM_PIXMAP_SIDE_PIXELS, f32::from)
 }
 
 #[expect(
@@ -266,7 +294,8 @@ mod tests {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|extension| extension == "rm") {
                 let page = parse_page(&std::fs::read(&path).unwrap()).unwrap();
-                let png = render_png(&page).unwrap_or_else(|problem| panic!("{path:?}: {problem}"));
+                let png =
+                    render_png(&page, None).unwrap_or_else(|problem| panic!("{path:?}: {problem}"));
                 assert!(png.starts_with(PNG_SIGNATURE), "{path:?}");
             }
         }

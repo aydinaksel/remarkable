@@ -12,25 +12,39 @@
     in
     {
       packages = forEachSystem (pkgs: {
-        default = pkgs.rustPlatform.buildRustPackage {
-          pname = "remarkable-mcp-server";
-          version = "0.1.0";
-          src = pkgs.lib.fileset.toSource {
-            root = ./.;
-            fileset = pkgs.lib.fileset.unions [
-              ./Cargo.toml
-              ./Cargo.lock
-              ./clippy.toml
-              ./src
-              ./tests
+        default = pkgs.rustPlatform.buildRustPackage (
+          let
+            helperPrograms = [
+              pkgs.typst
+              pkgs.mupdf-headless.bin
             ];
-          };
-          cargoLock = {
-            lockFile = ./Cargo.lock;
-            allowBuiltinFetchGit = true;
-          };
-          meta.mainProgram = "remarkable-mcp-server";
-        };
+          in
+          {
+            pname = "remarkable-mcp-server";
+            version = "0.1.0";
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./clippy.toml
+                ./src
+                ./tests
+              ];
+            };
+            cargoLock = {
+              lockFile = ./Cargo.lock;
+              allowBuiltinFetchGit = true;
+            };
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            nativeCheckInputs = helperPrograms;
+            postInstall = ''
+              wrapProgram $out/bin/remarkable-mcp-server \
+                --prefix PATH : ${pkgs.lib.makeBinPath helperPrograms}
+            '';
+            meta.mainProgram = "remarkable-mcp-server";
+          }
+        );
       });
 
       devShells = forEachSystem (pkgs: {
@@ -41,6 +55,8 @@
             pkgs.rust-analyzer
             pkgs.rustc
             pkgs.rustfmt
+            pkgs.typst
+            pkgs.mupdf-headless.bin
           ];
           env.RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         };

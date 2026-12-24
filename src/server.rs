@@ -18,11 +18,13 @@ use serde::{Deserialize, Serialize};
 use tracing::{Level, event};
 
 use crate::archive::DocumentArchive;
+use crate::brief::markdown_to_pdf;
 use crate::epub::markdown_to_epub;
 use crate::library::{DocumentId, DocumentKind, Library, normalise_folder_path};
-use crate::lines::parse_page;
+use crate::lines::{Page, parse_page};
 use crate::organise::{Change, OrganiseProblem, move_to_folder, move_to_trash, new_folder, rename};
-use crate::render::render_png;
+use crate::pdf_page::draw_pdf_page;
+use crate::render::{BACKGROUND_DOTS_PER_INCH, render_png};
 use crate::rmfakecloud::Rmfakecloud;
 use crate::upload::{DocumentTitle, UploadFile, UploadFileName};
 
@@ -84,14 +86,24 @@ pub struct UploadDocumentRequest {
     folder: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkdownFormat {
+    #[default]
+    Epub,
+    Pdf,
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct UploadMarkdownRequest {
     #[schemars(description = "The document's title on the tablet.")]
     title: String,
-    #[schemars(
-        description = "The text, in Markdown. It becomes an EPUB, which the tablet reflows. Images and raw HTML are left out."
-    )]
+    #[schemars(description = "The text, in Markdown. Images and raw HTML are left out.")]
     markdown: String,
+    #[schemars(
+        description = "'epub', the default, reflows to the tablet's font settings and suits reading. 'pdf' lays out fixed pages sized to the tablet with a ruled notes column on the right, for marking up with the pen and reading back with render_page."
+    )]
+    format: Option<MarkdownFormat>,
     #[schemars(
         description = "Existing folder to put it in, such as 'Work/Reading'. The top level when omitted."
     )]
@@ -194,7 +206,7 @@ impl RemarkableServer {
     }
 
     #[tool(
-        description = "Draw one page's handwriting and highlights as a PNG image, to read handwritten notes and sketches. Typed text is not drawn, and for a PDF or EPUB neither is the page beneath the ink: use read_document for those."
+        description = "Draw one page as a PNG image: handwriting and highlights, and for a PDF the page beneath them, so marks can be read in context. Typed text in notebooks is not drawn, and neither is an EPUB's text: use read_document for those."
     )]
     async fn render_page(
         &self,
@@ -222,7 +234,7 @@ impl RemarkableServer {
     }
 
     #[tool(
-        description = "Turn Markdown into an EPUB and put it on the tablet, to read notes, plans or articles there. It appears after the tablet's next sync."
+        description = "Turn Markdown into a document on the tablet: an EPUB to read, or a PDF with a notes column to mark up with the pen, such as a daily brief. It appears after the tablet's next sync."
     )]
     async fn upload_markdown(
         &self,
@@ -462,34 +474,61 @@ impl RemarkableServer {
     async fn render(&self, document_id: &str, page_number: u32) -> Result<CallToolResult, String> {
         let (_, document) = self.load(document_id).await?;
         let page_count = document.archive.pages.len();
-        let archive_page = usize::try_from(page_number)
+        let index = usize::try_from(page_number)
             .ok()
-            .and_then(|number| number.checked_sub(1))
-            .and_then(|index| document.archive.pages.get(index))
-            .ok_or_else(|| {
-                format!(
+            .and_then(|number| number.checked_sub(1));
+        let never_opened_pdf = document.archive.pages.is_empty() && document.archive.pdf.is_some();
+        let (source_page, lines) = match index.and_then(|index| document.archive.pages.get(index)) {
+            Some(archive_page) => (archive_page.source_page, archive_page.lines.as_ref()),
+            None if never_opened_pdf => (page_number.checked_sub(1), None),
+            None => {
+                return Err(format!(
                     "{} has pages 1 to {page_count}, not page {page_number}",
                     document.name
-                )
-            })?;
-        let Some(lines) = &archive_page.lines else {
-            return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                "Page {page_number} of {} holds no ink.",
-                document.name
-            ))]));
-        };
-        let page = parse_page(lines).map_err(|problem| format!("page {page_number}: {problem}"))?;
-        let png = render_png(&page).map_err(|problem| format!("page {page_number}: {problem}"))?;
-        let beneath = match document.kind {
-            DocumentKind::Notebook => String::new(),
-            DocumentKind::Pdf | DocumentKind::Epub => {
-                " The document's own page is not drawn beneath the ink.".to_owned()
+                ));
             }
+        };
+        let background = match (&document.archive.pdf, source_page) {
+            (Some(pdf), Some(source_page)) => Some(
+                draw_pdf_page(pdf, source_page, BACKGROUND_DOTS_PER_INCH)
+                    .await
+                    .map_err(|problem| format!("page {page_number}: {problem}"))?,
+            ),
+            _ => None,
+        };
+        let page = match lines {
+            Some(lines) => {
+                parse_page(lines).map_err(|problem| format!("page {page_number}: {problem}"))?
+            }
+            None if background.is_some() => Page::default(),
+            None => {
+                return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                    "Page {page_number} of {} holds no ink.",
+                    document.name
+                ))]));
+            }
+        };
+        let png = render_png(&page, background.as_ref())
+            .map_err(|problem| format!("page {page_number}: {problem}"))?;
+        let beneath = match (document.kind, &background) {
+            (DocumentKind::Notebook, _) => String::new(),
+            (_, Some(_)) => " The document's own page is drawn beneath the ink.".to_owned(),
+            (DocumentKind::Epub, None) => {
+                " The book's text is not drawn beneath the ink, because the tablet lays out EPUBs itself.".to_owned()
+            }
+            (DocumentKind::Pdf, None) => {
+                " This page was added on the tablet, so no PDF page lies beneath the ink.".to_owned()
+            }
+        };
+        let position = if never_opened_pdf {
+            format!("Page {page_number}")
+        } else {
+            format!("Page {page_number} of {page_count}")
         };
         Ok(CallToolResult::success(vec![
             ContentBlock::image(BASE64.encode(png), PNG_MIME_TYPE),
             ContentBlock::text(format!(
-                "Page {page_number} of {page_count} of {}: {} strokes and {} highlights.{beneath}",
+                "{position} of {}: {} strokes and {} highlights.{beneath}",
                 document.name,
                 page.strokes.len(),
                 page.highlights.len()
@@ -525,8 +564,13 @@ impl RemarkableServer {
     async fn upload_markdown_text(&self, request: UploadMarkdownRequest) -> Result<String, String> {
         let title =
             DocumentTitle::try_from(request.title).map_err(|problem| problem.to_string())?;
-        let file = markdown_to_epub(title, &request.markdown)
-            .map_err(|problem| format!("building the EPUB failed: {problem}"))?;
+        let file = match request.format.unwrap_or_default() {
+            MarkdownFormat::Epub => markdown_to_epub(title, &request.markdown)
+                .map_err(|problem| format!("building the EPUB failed: {problem}"))?,
+            MarkdownFormat::Pdf => markdown_to_pdf(title, &request.markdown)
+                .await
+                .map_err(|problem| problem.to_string())?,
+        };
         self.send_upload(&file, request.folder.as_deref()).await
     }
 

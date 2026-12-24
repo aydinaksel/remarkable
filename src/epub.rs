@@ -5,7 +5,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html};
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
-use crate::upload::{DocumentTitle, UploadFile, UploadFileName};
+use crate::upload::{DocumentTitle, UploadFile, UploadFileName, UploadKind};
 
 const MIMETYPE: &str = "application/epub+zip";
 const CONTAINER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -76,7 +76,7 @@ pub fn markdown_to_epub(
     }
     let bytes = writer.finish()?.into_inner();
     Ok(UploadFile {
-        name: UploadFileName::for_epub(title),
+        name: UploadFileName::new(title, UploadKind::Epub),
         bytes,
     })
 }
