@@ -12,6 +12,10 @@ storage.
 | `render_page` | Draws a page's handwriting and highlights as a PNG. |
 | `upload_document` | Puts a PDF or EPUB on the tablet. |
 | `upload_markdown` | Turns Markdown into an EPUB and puts it on the tablet. |
+| `create_folder` | Creates a folder beneath an existing one. |
+| `move_to_folder` | Moves a document or folder into another folder or to the top level. |
+| `rename` | Renames a document or folder. |
+| `move_to_trash` | Moves a document or folder to the tablet's trash, where it can be restored. |
 
 Pages are read from the `.rm` version 6 format that firmware 3.0 and later
 writes. The parser follows [rmscene](https://github.com/ricklupton/rmscene),
@@ -24,6 +28,8 @@ whose test files, under its MIT licence, are in `tests/fixtures/rmscene`.
 - Strokes anchored to typed text are drawn where they were written, not moved
   with the text.
 - Pages written before firmware 3.0 are refused by name.
+- Nothing is deleted outright: rmfakecloud's own delete erases a document with
+  no trash, and leaves a deleted folder's contents orphaned.
 
 ## Running
 

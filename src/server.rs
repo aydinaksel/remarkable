@@ -21,6 +21,7 @@ use crate::archive::DocumentArchive;
 use crate::epub::markdown_to_epub;
 use crate::library::{DocumentId, DocumentKind, Library, normalise_folder_path};
 use crate::lines::parse_page;
+use crate::organise::{Change, OrganiseProblem, move_to_folder, move_to_trash, new_folder, rename};
 use crate::render::render_png;
 use crate::rmfakecloud::Rmfakecloud;
 use crate::upload::{DocumentTitle, UploadFile, UploadFileName};
@@ -30,7 +31,8 @@ const SERVER_INSTRUCTIONS: &str = "\
 Aydin's reMarkable tablet library, as synced to rmfakecloud. Find documents with \
 list_documents, then use read_document for typed text and highlighted passages, and \
 render_page to see a page's handwriting as an image. upload_document and \
-upload_markdown put new documents on the tablet; they appear after its next sync. \
+upload_markdown put new documents on the tablet, and create_folder, move_to_folder, \
+rename and move_to_trash organise it; changes appear after its next sync. \
 Every call is logged with the caller's identity.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,10 +98,43 @@ pub struct UploadMarkdownRequest {
     folder: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+pub struct CreateFolderRequest {
+    #[schemars(
+        description = "The new folder's full path, such as 'Work/Reading'. Every folder above it must already exist."
+    )]
+    path: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct MoveRequest {
+    #[schemars(description = "The id of the document or folder, from list_documents.")]
+    id: String,
+    #[schemars(
+        description = "Existing folder to move it into, such as 'Work/Reading'. The top level when omitted or empty."
+    )]
+    folder: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RenameRequest {
+    #[schemars(description = "The id of the document or folder, from list_documents.")]
+    id: String,
+    #[schemars(description = "The new name, without '/'.")]
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct TrashRequest {
+    #[schemars(description = "The id of the document or folder, from list_documents.")]
+    id: String,
+}
+
 #[derive(Serialize)]
 struct DocumentListing<'a> {
     count: usize,
     documents: Vec<&'a crate::library::Document>,
+    folders: Vec<&'a crate::library::Folder>,
 }
 
 #[derive(Serialize)]
@@ -199,6 +234,66 @@ impl RemarkableServer {
         let outcome = self.upload_markdown_text(request).await;
         finish(&context, "upload_markdown", &input, outcome)
     }
+
+    #[tool(
+        description = "Create a folder on the tablet. Every folder above it must already exist."
+    )]
+    async fn create_folder(
+        &self,
+        parameters: Parameters<CreateFolderRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        let request = parameters.0;
+        let outcome = self.create_folder_at(&request.path).await;
+        finish(&context, "create_folder", &request.path, outcome)
+    }
+
+    #[tool(
+        description = "Move a document or folder into another folder, or to the top level. A folder cannot move into itself."
+    )]
+    async fn move_to_folder(
+        &self,
+        parameters: Parameters<MoveRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        let request = parameters.0;
+        let destination = request.folder.unwrap_or_default();
+        let input = format!("{} into {destination:?}", request.id);
+        let outcome = self
+            .organise(&request.id, |library, id| {
+                move_to_folder(library, id, &destination)
+            })
+            .await;
+        finish(&context, "move_to_folder", &input, outcome)
+    }
+
+    #[tool(description = "Rename a document or folder, leaving it where it is.")]
+    async fn rename(
+        &self,
+        parameters: Parameters<RenameRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        let request = parameters.0;
+        let input = format!("{} to {:?}", request.id, request.name);
+        let name = request.name;
+        let outcome = self
+            .organise(&request.id, |library, id| rename(library, id, name))
+            .await;
+        finish(&context, "rename", &input, outcome)
+    }
+
+    #[tool(
+        description = "Move a document or folder to the tablet's trash, where it can be restored on the tablet until the trash is emptied. Nothing is deleted outright."
+    )]
+    async fn move_to_trash(
+        &self,
+        parameters: Parameters<TrashRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        let request = parameters.0;
+        let outcome = self.organise(&request.id, move_to_trash).await;
+        finish(&context, "move_to_trash", &request.id, outcome)
+    }
 }
 
 impl RemarkableServer {
@@ -243,10 +338,58 @@ impl RemarkableServer {
             })
             .collect();
         documents.sort_by_key(|document| std::cmp::Reverse(document.last_modified));
+        let mut folders: Vec<&crate::library::Folder> = library
+            .folders
+            .iter()
+            .filter(|listed| {
+                folder.as_deref().is_none_or(|folder| {
+                    folder.is_empty() || listed.path.starts_with(&format!("{folder}/"))
+                })
+            })
+            .filter(|listed| {
+                query
+                    .as_deref()
+                    .is_none_or(|query| listed.path.to_lowercase().contains(query))
+            })
+            .collect();
+        folders.sort_by(|left, right| left.path.cmp(&right.path));
         to_json(&DocumentListing {
             count: documents.len(),
             documents,
+            folders,
         })
+    }
+
+    async fn organise(
+        &self,
+        id: &str,
+        plan: impl FnOnce(&Library, DocumentId) -> Result<Change, OrganiseProblem>,
+    ) -> Result<String, String> {
+        let id = DocumentId::try_from(id.to_owned()).map_err(|problem| problem.to_string())?;
+        let library = self.library().await?;
+        let change = plan(&library, id).map_err(|problem| problem.to_string())?;
+        self.rmfakecloud
+            .apply(&change)
+            .await
+            .map_err(|problem| problem.to_string())?;
+        Ok(format!(
+            "{} The tablet shows it after its next sync.",
+            change.description
+        ))
+    }
+
+    async fn create_folder_at(&self, path: &str) -> Result<String, String> {
+        let library = self.library().await?;
+        let folder = new_folder(&library, path).map_err(|problem| problem.to_string())?;
+        let created = self
+            .rmfakecloud
+            .create_folder(&folder)
+            .await
+            .map_err(|problem| problem.to_string())?;
+        Ok(format!(
+            "Created the folder {:?} as {}. The tablet shows it after its next sync.",
+            folder.path, created.id
+        ))
     }
 
     async fn load(&self, document_id: &str) -> Result<(DocumentId, LoadedDocument), String> {

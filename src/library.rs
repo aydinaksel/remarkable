@@ -64,16 +64,22 @@ pub struct Document {
     pub id: DocumentId,
     pub name: String,
     pub folder: String,
+    #[serde(skip)]
+    pub parent: Option<DocumentId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<DocumentKind>,
     pub last_modified: DateTime<FixedOffset>,
     pub size_bytes: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Folder {
     pub id: DocumentId,
     pub path: String,
+    #[serde(skip)]
+    pub name: String,
+    #[serde(skip)]
+    pub parent: Option<DocumentId>,
 }
 
 #[derive(Debug, Default)]
@@ -122,7 +128,7 @@ impl TryFrom<RawTree> for Library {
         let mut library = Self::default();
         let mut problems = Vec::new();
         for entry in tree.entries {
-            library.add(entry, "", &mut problems);
+            library.add(entry, "", None, &mut problems);
         }
         if problems.is_empty() {
             Ok(library)
@@ -133,7 +139,13 @@ impl TryFrom<RawTree> for Library {
 }
 
 impl Library {
-    fn add(&mut self, entry: RawEntry, parent_path: &str, problems: &mut Vec<String>) {
+    fn add(
+        &mut self,
+        entry: RawEntry,
+        parent_path: &str,
+        parent: Option<DocumentId>,
+        problems: &mut Vec<String>,
+    ) {
         let path = if parent_path.is_empty() {
             entry.name.clone()
         } else {
@@ -148,9 +160,14 @@ impl Library {
         };
         if entry.is_folder {
             for child in entry.children {
-                self.add(child, &path, problems);
+                self.add(child, &path, Some(id), problems);
             }
-            self.folders.push(Folder { id, path });
+            self.folders.push(Folder {
+                id,
+                path,
+                name: entry.name,
+                parent,
+            });
             return;
         }
         let kind = entry.document_type.as_deref().and_then(DocumentKind::parse);
@@ -159,6 +176,7 @@ impl Library {
                 id,
                 name: entry.name,
                 folder: parent_path.to_owned(),
+                parent,
                 kind,
                 last_modified: entry.last_modified,
                 size_bytes,

@@ -3,6 +3,7 @@ mod epub;
 mod http;
 mod library;
 mod lines;
+mod organise;
 mod render;
 mod rmfakecloud;
 mod server;

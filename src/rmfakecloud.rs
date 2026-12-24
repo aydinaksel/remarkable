@@ -5,11 +5,14 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 
 use crate::library::{DocumentId, Library, LibraryProblem, RawTree};
+use crate::organise::{Change, NewFolder};
 use crate::upload::UploadFile;
 
 const LOGIN_PATH: &str = "ui/api/login";
 const DOCUMENTS_PATH: &str = "ui/api/documents";
 const UPLOAD_PATH: &str = "ui/api/documents/upload";
+const FOLDERS_PATH: &str = "ui/api/folders";
+const SYNC_PATH: &str = "ui/api/sync";
 const ROOT_FOLDER: &str = "root";
 const RMDOC_EXPORT: (&str, &str) = ("type", "rmdoc");
 
@@ -60,6 +63,12 @@ pub struct UploadedDocument {
     pub id: DocumentId,
     #[serde(rename = "Name")]
     pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreatedFolder {
+    #[serde(rename = "ID")]
+    pub id: DocumentId,
 }
 
 #[derive(Deserialize)]
@@ -186,6 +195,45 @@ impl Rmfakecloud {
             });
         }
         Ok(expect_success(UPLOAD_PATH, response).await?.json().await?)
+    }
+
+    pub async fn apply(&self, change: &Change) -> Result<(), RmfakecloudProblem> {
+        let url = self.url(DOCUMENTS_PATH)?;
+        let body = serde_json::json!({
+            "documentId": change.id.to_string(),
+            "parentId": change.placement.parent_id(),
+            "name": change.name,
+        });
+        let response = self
+            .send(|client| Ok(client.request(Method::PUT, url.clone()).json(&body)))
+            .await?;
+        expect_success(DOCUMENTS_PATH, response).await?;
+        self.notify_tablet().await
+    }
+
+    pub async fn create_folder(
+        &self,
+        folder: &NewFolder,
+    ) -> Result<CreatedFolder, RmfakecloudProblem> {
+        let url = self.url(FOLDERS_PATH)?;
+        let body = serde_json::json!({
+            "name": folder.name.as_str(),
+            "parentId": folder.placement.parent_id(),
+        });
+        let response = self
+            .send(|client| Ok(client.request(Method::POST, url.clone()).json(&body)))
+            .await?;
+        let created = expect_success(FOLDERS_PATH, response).await?.json().await?;
+        self.notify_tablet().await?;
+        Ok(created)
+    }
+
+    async fn notify_tablet(&self) -> Result<(), RmfakecloudProblem> {
+        let url = self.url(SYNC_PATH)?;
+        let response = self
+            .send(|client| Ok(client.request(Method::GET, url.clone())))
+            .await?;
+        expect_success(SYNC_PATH, response).await.map(drop)
     }
 }
 
