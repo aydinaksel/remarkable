@@ -1,4 +1,4 @@
-# remarkable
+# Remarkable
 
 An MCP server for a reMarkable tablet's library, as synced to
 [rmfakecloud](https://github.com/ddvk/rmfakecloud). It runs beside rmfakecloud
@@ -33,6 +33,20 @@ whose test files, under its MIT licence, are in `tests/fixtures/rmscene`.
 
 PDF briefs are laid out with [Typst](https://typst.app) and PDF pages are drawn
 with MuPDF's `mutool`. The Nix package puts both on the server's `PATH`.
+
+## Sheets
+
+`sheets/` holds the Typst sources of the drawing and handwriting practice sheets
+in the tablet's `Sheets` folder. The dev shell provides their fonts, Andika,
+Bad Script and Playwrite GB J:
+
+```sh
+nix develop -c typst compile --input scale=20 sheets/drawing.typ drawing.pdf
+nix develop -c typst compile --input mode=cursive sheets/practice.typ practice.pdf
+```
+
+`scale` is any drawing scale, such as 5, 20 or 50, and `mode` is `capitals`,
+`cursive` or `cyrillic`.
 
 ## Running
 

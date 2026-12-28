@@ -49,6 +49,15 @@
 
       devShells = forEachSystem (pkgs: {
         default = pkgs.mkShell {
+          env.TYPST_FONT_PATHS = "${
+            pkgs.google-fonts.override {
+              fonts = [
+                "Andika"
+                "BadScript"
+                "PlaywriteGBJ"
+              ];
+            }
+          }/share/fonts/truetype";
           packages = [
             pkgs.cargo
             pkgs.clippy
